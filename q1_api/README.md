@@ -14,7 +14,15 @@ cd q1_api
 uvicorn app.main:app --reload
 ```
 
-The scaffold exposes `GET /api/health`. Complete the remaining endpoints before testing the application workflow.
+## Upload the sample batch
+
+With the API running, open a second terminal at the repository root and upload the CSV as a multipart field named `file`.
+
+```bash
+curl -sS -F 'file=@data/account_applications.csv' http://localhost:8000/api/batches
+```
+
+The response contains the batch ID, accepted and rejected counts, and a row number and reason for each rejected row.
 
 ## Run tests
 
