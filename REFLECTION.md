@@ -1,7 +1,5 @@
 # Implementation reflection
 
-Complete each section before submission. Replace bracketed prompts with decisions, measurements, or evidence. Use `Not completed` or `Not measured` where applicable, and explain the gap.
-
 ## 1. Design decisions
 
 | Decision | Rationale |
@@ -54,8 +52,8 @@ A separate API container opened a restored copy of applications-20261201T0443246
 
 ## 4. AI-generated code requiring further review
 
-[Identify AI-generated code you do not fully understand. Include file paths, the behavior in question, and the review still needed. Enter `None` if applicable.]
+Further review should focus on the transaction boundaries in q1_api/app/exports.py and worker lifetime in q1_api/app/batches.py. The lost-response and restart experiments exercised these paths. Concurrent exports from multiple API processes and shutdown during an active delivery deserve a separate walkthrough and fault-injection tests.
 
 ## 5. Incomplete work and next steps
 
-[List unfinished requirements, known failures, and their effect on the workflow. Describe what you would address with one additional day.]
+The optional partner API and CI workflow were not implemented. The verified deployment uses one API worker. The mock receiver keeps its deduplication records in memory, so a receiver restart between ingestion and retry can lose that protection. With another day, add concurrent-export and restart-during-delivery tests and run the suite and Compose build on each push.
