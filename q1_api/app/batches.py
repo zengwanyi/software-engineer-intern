@@ -1,3 +1,4 @@
+import httpx
 import csv
 import os
 import sqlite3
@@ -5,6 +6,11 @@ from contextlib import closing
 from datetime import date
 from io import StringIO
 from uuid import uuid4
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+from . import ocr
 
 from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi import APIRouter, HTTPException, Query, UploadFile
@@ -155,6 +161,7 @@ def list_cases(
     db_path = os.environ.get("DATABASE_PATH", "applications.sqlite3")
     with closing(sqlite3.connect(db_path)) as db:
         db.row_factory = sqlite3.Row
+        ensure_ocr_errors_table(db)
         db.execute("BEGIN")
 
         # 首次上传前数据库还没有建表，此时也应返回 404。
@@ -182,10 +189,12 @@ def list_cases(
 
         offset = (page - 1) * page_size
         rows = db.execute(
-            f"""SELECT id, case_ref, applicant_name, id_number, dob,
-                       issue_date, image_ref, status
-                FROM cases {where}
-                ORDER BY id
+            f"""SELECT cases.id, case_ref, applicant_name, id_number, dob,
+                       issue_date, image_ref, status, errors.reason AS ocr_error
+                FROM cases
+                LEFT JOIN case_ocr_errors AS errors ON errors.case_id = cases.id
+                {where}
+                ORDER BY cases.id
                 LIMIT ? OFFSET ?""",
             [*params, page_size, offset],
         ).fetchall()
@@ -196,3 +205,81 @@ def list_cases(
         "page_size": page_size,
         "items": [dict(row) for row in rows],
     }
+
+ocr_pool = ThreadPoolExecutor(max_workers=1)
+
+def ensure_ocr_errors_table(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS case_ocr_errors (
+            case_id INTEGER PRIMARY KEY REFERENCES cases(id),
+            reason TEXT NOT NULL
+        )
+    """)
+
+
+def process_pending_cases(db_path: str, batch_id: str):
+    with closing(sqlite3.connect(db_path)) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS case_ocr_results (
+                case_id INTEGER PRIMARY KEY REFERENCES cases(id),
+                fields_json TEXT NOT NULL
+            )
+        """)
+
+        ensure_ocr_errors_table(db)
+        pending = db.execute(
+            """
+            SELECT id, case_ref, image_ref
+            FROM cases
+            WHERE batch_id = ? AND status = 'pending'
+            ORDER BY id
+            """,
+            (batch_id,),
+        ).fetchall()
+
+        for case_id, case_ref, image_ref in pending:
+            try:
+                fields = ocr.parse_with_retry(case_ref, image_ref)
+            except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code
+                if status_code == 422:
+                    reason = exc.response.json()["error"]
+                elif status_code == 500:
+                    reason = "OCR returned HTTP 500 after 3 attempts"
+                else:
+                    reason = f"OCR returned HTTP {status_code}"
+            except httpx.TransportError as exc:
+                reason = f"OCR failed after 3 attempts: {type(exc).__name__}"
+            else:
+                with db:
+                    updated = db.execute(
+                        "UPDATE cases SET status = 'ocr_done' "
+                        "WHERE id = ? AND status = 'pending'",
+                        (case_id,),
+                    )
+                    if updated.rowcount:
+                        db.execute(
+                            "INSERT INTO case_ocr_results (case_id, fields_json) "
+                            "VALUES (?, ?)",
+                            (case_id, json.dumps(fields)),
+                        )
+                continue
+
+            with db:
+                updated = db.execute(
+                    "UPDATE cases SET status = 'ocr_failed' "
+                    "WHERE id = ? AND status = 'pending'",
+                    (case_id,),
+                )
+                if updated.rowcount:
+                    db.execute(
+                        "INSERT INTO case_ocr_errors (case_id, reason) VALUES (?, ?)",
+                        (case_id, reason),
+                    )
+
+@router.post("/api/batches/{batch_id}/process", status_code=202)
+def process_batch(batch_id: str):
+    batch = get_batch(batch_id)
+    db_path = os.environ.get("DATABASE_PATH", "applications.sqlite3")
+    ocr_pool.submit(process_pending_cases, db_path, batch_id)
+    return batch

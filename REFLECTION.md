@@ -7,18 +7,18 @@ Complete each section before submission. Replace bracketed prompts with decision
 | Decision | Rationale |
 |---|---|
 | Database | SQLite lets the API and tests run locally without a separate database service. Each batch and its accepted cases are saved in one transaction. |
-| Background OCR processing | [Describe how work is scheduled and how interrupted cases are processed again. Explain the approach.] |
+| Background OCR processing | One executor thread processes pending cases off the request path. Each result and status update commits together. After restarting, staff trigger the batch again to pick up pending cases. |
 | Review state machine | The transition table in q1_api/app/reviews.py maps each stage and decision to a required and target status. The SQL update checks the required status as it writes the decision. |
-| Delivery idempotency key | [Identify the source of the key. Explain why retries reuse it and different exports receive different keys.] |
+| Delivery idempotency key | Each export has a UUID stored with its exact CSV bytes in the same transaction as the case updates. Every delivery of those bytes uses that UUID; newly approved cases get a new export UUID. |
 
 ## 2. Mock observations and retry configuration
 
 | Item | Measurement or decision |
 |---|---|
-| Observed OCR failure rates | [Record attempt counts and outcome rates. Describe the measurement method and test configuration.] |
-| OCR timeout | [Record the timeout in seconds and explain the value using observations.] |
-| Retry limit | [Record the attempt limit and backoff behavior.] |
-| Exhausted retries | [Describe the stored status and reason, how staff find failed cases, and the next operational action.] |
+| Observed OCR failure rates | One sequential attempt per accepted sample row (43 total, seed 42, two-second timeout): 25 ok (58.1%), 9 HTTP 500 (20.9%), 4 hangs (9.3%), 5 unreadable (11.6%). The debug log matched client outcomes. |
+| OCR timeout | The two-second diagnostic deadline allowed the 25 successful responses through and bounded waits for the four recorded hangs. |
+| Retry limit | Up to three attempts for HTTP 500 or transport errors, waiting 0.5 and 1 second before retries. HTTP 422 is terminal. |
+| Exhausted retries | Filter the case list by status=ocr_failed and inspect ocr_error. Request a clearer scan for quality failures; inspect OCR connectivity and request logs for exhausted retries. |
 
 ## 3. Verification evidence
 
@@ -30,11 +30,11 @@ Uploading the 50-row sample CSV accepted 43 rows and rejected 7 (3 invalid dates
 
 ### OCR recovery
 
-[Include `/debug/requests` records and a final-state comparison between a clean run and a run interrupted by a worker termination, then processed again. State the result.]
+With mock transient errors and delays disabled, the baseline and resumed batches had identical per-case statuses, parsed fields and failure reasons (38 successful and 5 unreadable). The interrupted worker had committed APPL-2026-0001. The debug log grew from 44 requests including baseline to 86 after restart: each of the 42 pending cases appeared once in the new entries, and APPL-2026-0001 appeared zero times.
 
 ### Account-opening submission
 
-[Include `/debug/deliveries` records showing exactly one ingestion per export, including delivery retries after a lost response.]
+The integration test sent two separate one-row exports using the supplied mocks. With LOST_RATE=1, LOST_SECONDS=3 and a 0.5-second client timeout, the receiver ingested each file before the first response timed out. GET /debug/deliveries returned DLV-0001 (attempts=2) and DLV-0002 (attempts=2), with two distinct keys. SQLite held both receipts. Repeating export without new approvals returned 204. Reproduce with `python -m pytest -q q1_api/tests/test_export.py`.
 
 ### Backup retention
 
