@@ -38,7 +38,19 @@ The integration test sent two separate one-row exports using the supplied mocks.
 
 ### Backup retention
 
-[Include before-and-after file listings showing that only the seven most recent backups remain.]
+After seven online backups and one additional run, the directory contained the following files (UTC).
+
+| Before | After |
+|---|---|
+| `applications-20261201T044452113982Z.sqlite3` | `applications-20261201T044452229724Z.sqlite3` |
+| `applications-20261201T044452229724Z.sqlite3` | `applications-20261201T044452352400Z.sqlite3` |
+| `applications-20261201T044452352400Z.sqlite3` | `applications-20261201T044452466935Z.sqlite3` |
+| `applications-20261201T044452466935Z.sqlite3` | `applications-20261201T044452585515Z.sqlite3` |
+| `applications-20261201T044452585515Z.sqlite3` | `applications-20261201T044452704074Z.sqlite3` |
+| `applications-20261201T044452704074Z.sqlite3` | `applications-20261201T044452816518Z.sqlite3` |
+| `applications-20261201T044452816518Z.sqlite3` | `applications-20261201T044501020789Z.sqlite3` |
+
+A separate API container opened a restored copy of applications-20261201T044324680897Z.sqlite3. Batch fd65955f-e073-48c7-93b3-9b04acddd5d8 returned 43 accepted, 7 rejected, and counts of 1 exported, 34 ocr_done and 8 ocr_failed. The restored export receipt was DLV-0001.
 
 ## 4. AI-generated code requiring further review
 

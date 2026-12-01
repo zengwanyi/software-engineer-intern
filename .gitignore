@@ -4,3 +4,4 @@ __pycache__/
 .pytest_cache/
 applications.sqlite3
 applications.sqlite3-*
+/q3_deploy/backups/

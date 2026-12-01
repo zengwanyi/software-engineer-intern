@@ -1,28 +1,41 @@
-# Operations runbook template
+# Operations runbook
 
-Complete this template after implementing Module 3. Replace bracketed prompts with tested commands and observed results. Remove these instructions before submission. Run deployment commands from `q3_deploy/` unless a step specifies another directory.
+Run commands from `q3_deploy/`.
 
-## Start the system
+## Start and verify
 
-1. Copy `.env.example` to `.env` and set [required configuration values].
-2. Run `docker compose up --build`.
-3. Check [readiness command]. Expected result: [ready response after the database is reachable].
-4. Run `bash scripts/smoke_test.sh` in another terminal. Expected result: [successful batch delivery and recorded receipt].
+On first setup run `cp -n .env.example .env`. Use the mounted database path under /data and the Compose service origins for OCR and onboarding. Run `docker compose up --build -d --wait`, then `docker compose ps` and `curl -fsS http://127.0.0.1:8080/api/ready`. Readiness checks SQLite. Run `bash scripts/smoke_test.sh` to create a sample batch, exercise both reviews and verify its onboarding receipt.
 
-## Read logs
+## Inspect logs and OCR
 
-Run `docker compose logs --tail=100 api mock_ocr mock_onboarding nginx` to inspect recent service logs. Add `-f` to follow new output.
+Run `docker compose logs --tail=100 api mock_ocr mock_onboarding nginx` (add -f to follow). SQLite runs inside the API container. Check API logs for database errors. For a failed batch, set BATCH to its ID and run:
 
-[Record database log access if a separate database service is used. Identify the log fields or messages used to trace a case or export.]
+```bash
+curl -fsS "http://127.0.0.1:8080/api/batches/$BATCH/cases?status=ocr_failed"
+docker compose exec -T mock_ocr python -c 'from urllib.request import urlopen; print(urlopen("http://127.0.0.1:9100/debug/requests").read().decode())'
+```
 
-## Diagnose OCR failures
+Match case_ref to case_id in the OCR log and inspect ocr_error. Request a corrected scan for a quality failure. For exhausted retries check mock health, API configuration and proxy exclusions. After restoring connectivity or restarting the API, POST to /api/batches/$BATCH/process to resume pending cases. Already failed cases require a new import to process again.
 
-1. Run [command to check the OCR service's `/online` endpoint]. Expected response: `{"online": true}`.
-2. Inspect `docker compose logs --tail=100 mock_ocr api` and [command to inspect failed case reasons].
-3. Use [recovery command] when the OCR service is unavailable. Use [case recovery action] for timeouts or exhausted retries. An unreadable scan requires a corrected image before processing again.
+## Back up and restore
 
-## Restore a backup
+Run `bash scripts/backup.sh` while the stack is up. Completed snapshots are in backups/ with UTC timestamps; the latest seven are retained. To validate a restore independently, choose a backup and known batch ID and run:
 
-1. Select [backup path] and run [command to stop database writes before restoration].
-2. Run [restore command for the chosen database].
-3. Run [restart command], then [readiness and restored-data checks]. Expected result: [database reachable and selected backup data present].
+```bash
+read -r -p 'Backup file: ' backup
+read -r -p 'Known batch ID: ' batch
+restore_dir=$(mktemp -d)
+cp "$backup" "$restore_dir/applications.sqlite3"
+container=$(docker run --rm -d -p 127.0.0.1::8000 \
+  -v "$restore_dir:/data" -e DATABASE_PATH=/data/applications.sqlite3 \
+  "$(docker compose images -q api)")
+url="http://$(docker port "$container" 8000/tcp)"
+curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/batches/$batch"
+docker stop "$container"
+```
+
+Compare batch counts with the backup record. The verified drill restored the batch and export receipt documented in REFLECTION.md. The temporary container uses its own restored database.
+
+## Proxy limits and initial data
+
+On an empty volume the API imports the bundled sample once. nginx accepts request bodies up to 5 MiB to allow larger CSV batches. The 3-second connect timeout bounds upstream connection setup; the 15-second read timeout allows the default three delivery attempts and backoff while bounding direct OCR stalls. Set NGINX_PORT to change the default loopback port 8080.
