@@ -1,8 +1,6 @@
-# Module 2: OCR integration and export delivery
+# OCR integration and export delivery
 
-Add OCR, export, and delivery modules to `q1_api/app/`. Register the new endpoints on the existing `app.main:app` application. Keep the [fixed repository layout](../README.md#2-fixed-structure-and-naming).
-
-Read the [Module 2 requirements](../README.md#4-module-2-ocr-integration-and-export-delivery), [OCR contract](../mock_ocr/README.md), and [account-opening contract](../mock_onboarding/README.md) before implementing the clients.
+The FastAPI service uses the [mock OCR service](../mock_ocr/README.md) for identity extraction and the [mock account-opening service](../mock_onboarding/README.md) for CSV delivery. See the [project workflow](../README.md#workflow) for the full sequence.
 
 ## Run without Docker
 
@@ -21,9 +19,7 @@ cd q1_api
 uvicorn app.main:app --reload
 ```
 
-Configure the API to use `http://localhost:9100/ocr/parse` and `http://localhost:9200/ingest`. Document the API configuration method after implementation.
-
-Verify one batch through import, background OCR, both review stages, export, and submission to the account-opening service. Record retry and recovery evidence in [REFLECTION.md](../REFLECTION.md).
+See [configuration and export](#configuration-and-export) for service origins and [verification results](../REFLECTION.md#3-verification-evidence) for retry and recovery behavior.
 
 ## Configuration and export
 
